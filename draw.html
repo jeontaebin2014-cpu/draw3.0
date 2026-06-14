@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>나만의 웹 그림판 (무제한 확장형)</title>
+    <style>
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            font-family: sans-serif;
+            background-color: #f0f0f0;
+            margin: 0;
+            padding: 20px;
+            /* 📜 도화지가 브라우저 화면보다 커지면 웹페이지 자체에 자연스럽게 스크롤바가 생깁니다. */
+            overflow: auto; 
+        }
+        
+        /* ⚙️ 컨트롤바 고정 설정 */
+        .controls {
+            position: sticky; /* 도화지가 커져서 스크롤을 내려도 메뉴바는 상단에 고정됨 */
+            top: 10px;
+            z-index: 10;
+            margin-bottom: 20px;
+            padding: 10px;
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            backdrop-filter: blur(4px); /* 뒤에 그림이 지나갈 때 살짝 흐려지는 고급 효과 */
+        }
+        .control-item {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        button {
+            padding: 6px 12px;
+            cursor: pointer;
+            border-radius: 4px;
+            border: 1px solid #ccc;
+            background-color: #fff;
+        }
+        button:hover {
+            background-color: #eee;
+        }
+        button.active {
+            background-color: #ddd;
+            border-color: #333;
+        }
+
+        /* 🎨 캔버스: 더 이상 특정 상자에 갇히지 않고 자기 크기대로 온전히 커집니다. */
+        canvas { 
+            border: 4px solid #333; 
+            background: white; 
+            cursor: crosshair;
+            border-radius: 8px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+            touch-action: none; 
+            display: block;
+            /* 테두리와 마우스 좌표가 어긋나지 않도록 여백 관리 */
+            margin-bottom: 50px; 
+        }
+
+        input[type="number"] {
+            width: 60px;
+            padding: 4px;
+            border-radius: 4px;
+            border: 1px solid #ccc;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <h2>🎨 자유로운 크기 조절 대형 그림판</h2>
+
+    <div class="controls">
+        <div class="control-item" style="border-right: 2px solid #eee; padding-right: 10px;">
+            <label>가로: <input type="number" id="canvasWidth" value="800" min="100" max="5000"></label>
+            <label>세로: <input type="number" id="canvasHeight" value="600" min="100" max="5000"></label>
+            <button id="resizeBtn" style="background-color: #e0f2fe; border-color: #bae6fd;">크기 변경</button>
+        </div>
+
+        <div class="control-item">
+            <label for="colorPicker">색상: </label>
+            <input type="color" id="colorPicker" value="#000000">
+        </div>
+
+        <div class="control-item">
+            <label for="bgColor">배경색: </label>
+            <input type="color" id="bgColor" value="#ffffff">
+        </div>
+
+        <div class="control-item">
+            <label for="sizeSlider">굵기/크기: </label>
+            <input type="range" id="sizeSlider" min="1" max="50" value="5">
+        </div>
+
+        <div class="control-item">
+            <label for="alphaSlider">투명도: </label>
+            <input type="range" id="alphaSlider" min="1" max="100" value="100">
+        </div>
+
+        <button id="pencilBtn" class="active">✏️ 연필</button>
+        <button id="eraserBtn">🧽 지우개</button>
+        
+        <div class="control-item">
+            <label for="shapeSelect"> Stamp 도장: </label>
+            <select id="shapeSelect">
+                <option value="none">--- 선택 안함 ---</option>
+                <option value="circle">🔴 원</option>
+                <option value="triangle">🔺 삼각형</option>
+                <option value="square">⬛ 사각형</option>
+                <option value="star">⭐ 별</option>
+                <option value="heart">❤️ 하트</option>
+            </select>
+        </div>
+
+        <button id="undoBtn">↩️ 되돌리기</button>
+        <button id="clearBtn">🗑️ 모두 지우기</button>
+        <button id="saveBtn">💾 기기에 저장</button>
+    </div>
+
+    <canvas id="paintCanvas" width="800" height="600"></canvas>
+
+    <script>
+        const canvas = document.getElementById('paintCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const colorPicker = document.getElementById('colorPicker');
+        const bgColor = document.getElementById('bgColor');
+        const sizeSlider = document.getElementById('sizeSlider');
+        const alphaSlider = document.getElementById('alphaSlider');
+        const shapeSelect = document.getElementById('shapeSelect');
+        
+        const pencilBtn = document.getElementById('pencilBtn');
+        const eraserBtn = document.getElementById('eraserBtn');
+        const undoBtn = document.getElementById('undoBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const saveBtn = document.getElementById('saveBtn');
+
+        const canvasWidthInput = document.getElementById('canvasWidth');
+        const canvasHeightInput = document.getElementById('canvasHeight');
+        const resizeBtn = document.getElementById('resizeBtn');
+
+        let isDrawing = false;
+        let currentMode = 'pencil'; 
+        
+        let restoreArray = [];
+        let index = -1;
+
+        function initCanvasSettings() {
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+        }
+
+        initCanvasSettings();
+
+        function setActiveButton(activeBtn) {
+            pencilBtn.classList.remove('active');
+            eraserBtn.classList.remove('active');
+            if(activeBtn) activeBtn.classList.add('active');
+        }
+
+        pencilBtn.addEventListener('click', () => {
+            currentMode = 'pencil';
+            shapeSelect.value = 'none';
+            setActiveButton(pencilBtn);
+        });
+
+        eraserBtn.addEventListener('click', () => {
+            currentMode = 'eraser';
+            shapeSelect.value = 'none';
+            setActiveButton(eraserBtn);
+        });
+
+        shapeSelect.addEventListener('change', (e) => {
+            if (e.target.value !== 'none') {
+                currentMode = 'stamp';
+                setActiveButton(null); 
+            } else {
+                currentMode = 'pencil';
+                setActiveButton(pencilBtn);
+            }
+        });
+
+        bgColor.addEventListener('input', (e) => {
+            canvas.style.backgroundColor = e.target.value;
+        });
+
+        clearBtn.addEventListener('click', () => {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            saveState(); 
+        });
+
+        saveBtn.addEventListener('click', () => {
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = canvas.width;
+            tempCanvas.height = canvas.height;
+            const tempCtx = tempCanvas.getContext('2d');
+            
+            tempCtx.fillStyle = bgColor.value;
+            tempCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
+            tempCtx.drawImage(canvas, 0, 0);
+
+            const image = tempCanvas.toDataURL('image/png');
+            const link = document.createElement('a');
+            link.href = image;
+            link.download = 'my-drawing.png';
+            link.click();
+        });
+
+        // 📐 크기 변경 시 웹페이지 전체가 커지도록 유도
+        resizeBtn.addEventListener('click', () => {
+            const newWidth = parseInt(canvasWidthInput.value);
+            const newHeight = parseInt(canvasHeightInput.value);
+
+            if (confirm("도화지 크기를 변경하면 지금까지 그린 내용과 '되돌리기' 기록이 지워집니다. 변경할까요?")) {
+                canvas.width = newWidth;
+                canvas.height = newHeight;
+                
+                initCanvasSettings();
+                
+                restoreArray = [];
+                index = -1;
+                saveState();
+            }
+        });
+
+        function startDrawing(e) {
+            isDrawing = true;
+            
+            let x, y;
+            if (e.touches && e.touches.length > 0) {
+                x = e.touches[0].clientX;
+                y = e.touches[0].clientY;
+            } else {
+                x = e.clientX;
+                y = e.clientY;
+            }
+            const rect = canvas.getBoundingClientRect();
+            // ⭐ 스크롤이 내려가거나 이동해도 마우스 위치가 정확히 매칭되도록 윈도우 스크롤 값 계산 포함
+            x = x - rect.left;
+            y = y - rect.top;
+
+            ctx.globalAlpha = alphaSlider.value / 100; 
+            ctx.lineWidth = sizeSlider.value;
+
+            if (currentMode === 'pencil') {
+                ctx.strokeStyle = colorPicker.value;
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                draw(e);
+            } else if (currentMode === 'eraser') {
+                ctx.globalAlpha = 1.0; 
+                ctx.strokeStyle = bgColor.value;
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                draw(e);
+            } else if (currentMode === 'stamp') {
+                ctx.fillStyle = colorPicker.value;
+                drawShape(shapeSelect.value, x, y, sizeSlider.value * 2); 
+                stopDrawing();
+            }
+        }
+
+        function draw(e) {
+            if (!isDrawing || currentMode === 'stamp') return;
+
+            let x, y;
+            if (e.touches && e.touches.length > 0) {
+                x = e.touches[0].clientX;
+                y = e.touches[0].clientY;
+            } else {
+                x = e.clientX;
+                y = e.clientY;
+            }
+            const rect = canvas.getBoundingClientRect();
+            x = x - rect.left;
+            y = y - rect.top;
+
+            ctx.lineTo(x, y);
+            ctx.stroke();
+        }
+
+        function stopDrawing() {
+            if (isDrawing) {
+                isDrawing = false;
+                ctx.beginPath();
+                saveState(); 
+            }
+        }
+
+        function drawShape(shape, cx, cy, size) {
+            ctx.beginPath();
+            if (shape === 'circle') {
+                ctx.arc(cx, cy, size / 2, 0, Math.PI * 2);
+            } 
+            else if (shape === 'triangle') {
+                ctx.moveTo(cx, cy - size / 2);
+                ctx.lineTo(cx - size / 2, cy + size / 2);
+                ctx.lineTo(cx + size / 2, cy + size / 2);
+                ctx.closePath();
+            } 
+            else if (shape === 'square') {
+                ctx.rect(cx - size / 2, cy - size / 2, size, size);
+            } 
+            else if (shape === 'star') {
+                let spikes = 5;
+                let outerRadius = size / 2;
+                let innerRadius = size / 4;
+                let rot = Math.PI / 2 * 3;
+                let x = cx;
+                let y = cy;
+                let step = Math.PI / spikes;
+
+                ctx.moveTo(cx, cy - outerRadius);
+                for (let i = 0; i < spikes; i++) {
+                    x = cx + Math.cos(rot) * outerRadius;
+                    y = cy + Math.sin(rot) * outerRadius;
+                    ctx.lineTo(x, y);
+                    rot += step;
+
+                    x = cx + Math.cos(rot) * innerRadius;
+                    y = cy + Math.sin(rot) * innerRadius;
+                    ctx.lineTo(x, y);
+                    rot += step;
+                }
+                ctx.closePath();
+            } 
+            else if (shape === 'heart') {
+                let width = size;
+                let height = size;
+                ctx.moveTo(cx, cy - height / 4);
+                ctx.bezierCurveTo(cx - width / 2, cy - height / 2, cx - width, cy, cx, cy + height / 2);
+                ctx.bezierCurveTo(cx + width, cy, cx + width / 2, cy - height / 2, cx, cy - height / 4);
+                ctx.closePath();
+            }
+            ctx.fill();
+        }
+
+        function saveState() {
+            index += 1;
+            restoreArray.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+        }
+
+        undoBtn.addEventListener('click', () => {
+            if (index <= 0) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                restoreArray = [];
+                index = -1;
+            } else {
+                index -= 1;
+                restoreArray.pop();
+                ctx.putImageData(restoreArray[index], 0, 0);
+            }
+        });
+
+        saveState();
+
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        canvas.addEventListener('mouseup', stopDrawing);
+        canvas.addEventListener('mouseleave', stopDrawing);
+
+        canvas.addEventListener('touchstart', startDrawing);
+        canvas.addEventListener('touchmove', draw);
+        canvas.addEventListener('touchend', stopDrawing);
+    </script>
+
+</body>
+</html>
